@@ -18,8 +18,35 @@ file_paths = sorted(
     glob.glob(os.path.join(data_folder, "*.xlsx")),
     key=natural_sort_key,
 )
+
+file_sheet_rows = []
 dataframes = {}
+
 for file_path in file_paths:
     filename = os.path.basename(file_path)
-    print(filename)
-    dataframes[filename] = pd.read_excel(file_path, engine="openpyxl")
+    workbook = pd.ExcelFile(file_path, engine="openpyxl")
+
+    for sheet_name in workbook.sheet_names:
+        file_sheet_rows.append({
+            "filename": filename,
+            "sheet_name": sheet_name,
+        })
+
+    dataframes[filename] = {
+        sheet_name: pd.read_excel(
+            file_path,
+            sheet_name=sheet_name,
+            engine="openpyxl",
+        )
+        for sheet_name in workbook.sheet_names
+    }
+
+file_sheet_df = pd.DataFrame(
+    file_sheet_rows,
+    columns=["filename", "sheet_name"],
+)
+
+print(file_sheet_df)
+
+dry_season,normal_season = 0.5,0.1
+
