@@ -5,11 +5,8 @@ import re
 import numpy as np
 import pandas as pd
 
-# ==========================================
-# 1. ตั้งค่าเกณฑ์วันฝนไม่ตก (มม.) ตามฤดูกาล
-# ==========================================
-DRY_SEASON_THRESHOLD = 5.0   # เกณฑ์ฤดูแล้ง (< 5.0 มม. = วันฝนไม่ตก)
-WET_SEASON_THRESHOLD = 1.0   # เกณฑ์ฤดูฝน (< 1.0 มม. = วันฝนไม่ตก)
+DRY_SEASON_THRESHOLD = 5.0
+WET_SEASON_THRESHOLD = 1.0
 
 data_folder = os.path.join(os.path.dirname(__file__), "data")
 
@@ -29,14 +26,10 @@ file_paths = sorted(
     key=natural_sort_key,
 )
 
-# ==========================================
-# 2. ฟังก์ชันคำนวณ Max CDD จากลิสต์ปริมาณฝนต่อเนื่อง
-# ==========================================
 def calculate_max_cdd(rain_list, threshold):
     if not rain_list:
         return 0
     arr = np.array(rain_list, dtype=float)
-    # ถือว่าฝนน้อยกว่าเกณฑ์ เป็นวันฝนไม่ตก (1), ถ้าฝน >= เกณฑ์ หรือข้อมูลหาย (NaN) ให้รีเซ็ตเป็น 0
     is_dry = np.where(np.isnan(arr), 0, (arr < threshold).astype(int))
     
     max_streak = 0
@@ -50,21 +43,13 @@ def calculate_max_cdd(rain_list, threshold):
             current_streak = 0
     return max_streak
 
-# ==========================================
-# 3. ฟังก์ชันดึงข้อมูลรายวันเรียงตามปฏิทินจริง (ตัดวันที่เกินเดือนออก)
-# ==========================================
-def extract_season_daily_rain(df, month_cols, year_hint=2023):
-    """
-    month_cols: list ของ index คอลัมน์ใน pandas (0-based)
-    เช่น คอลัมน์ที่ 2 ใน Excel คือ index 1 (เดือน ม.ค.)
-    """
+def extract_season_daily_rain(df, start_row, month_cols, year_hint=2007):
     daily_values = []
-    # ดึงเฉพาะช่วงแถววันที่ 1-31 (iloc[5:36] = 31 แถวพอดี)
-    day_block = df.iloc[5:36, :]
+    # ดึงข้อมูล 31 วัน นับจากแถวถัดจากหัวตาราง "DAYS"
+    day_block = df.iloc[start_row : start_row + 31, :]
     
     for col_idx in month_cols:
-        month_num = col_idx  # col_idx 1 = ม.ค., 2 = ก.พ., ..., 12 = ธ.ค.
-        # หาจำนวนวันจริงของเดือนนั้นๆ (เช่น ก.พ. มี 28 หรือ 29 วัน)
+        month_num = col_idx  # 1 = JAN, ..., 12 = DEC
         max_days = calendar.monthrange(year_hint, month_num)[1]
         
         for day_idx in range(max_days):
@@ -73,21 +58,13 @@ def extract_season_daily_rain(df, month_cols, year_hint=2023):
                 num_val = float(val)
                 daily_values.append(num_val if not np.isnan(num_val) else np.nan)
             except (TypeError, ValueError):
-                # กรณีเป็นช่องว่าง, "-", หรือตัวอักษร ให้เก็บเป็น NaN (ไม่นับเป็นวันแล้ง)
                 daily_values.append(np.nan)
                 
     return daily_values
 
-# ==========================================
-# 4. วนลูปอ่านไฟล์และสรุปผลลัพธ์
-# ==========================================
-# แปลงเลขคอลัมน์ของคุณ (1-based) เป็น index ของ pandas (0-based):
-# คอลัมน์ 6-11 (มิ.ย.-พ.ย.) -> index 5 ถึง 10
-WET_COLS = [5, 6, 7, 8, 9, 10]
-
-# คอลัมน์ 2-5 (ก.พ.-พ.ค.) และ 12-13 (ธ.ค. และ คอลัมน์ 13) -> index 1,2,3,4,11,12
-# หมายเหตุ: หากคอลัมน์ 13 เป็นช่อง "รวมทั้งปี (Total)" ให้ลบเลข 12 ออกจากลิสต์ด้านล่างนี้ครับ
-DRY_COLS = [1, 2, 3, 4, 11]  # ก.พ., มี.ค., เม.ย., พ.ค., ธ.ค. (หากคอลัมน์ 1 คือ ม.ค. ให้ใส่ 0 เพิ่ม)
+# กำหนด index คอลัมน์ให้ตรงกับภาพ (0=DAYS, 1=JAN, ..., 12=DEC)
+WET_COLS = [5, 6, 7, 8, 9, 10]       # พ.ค. - ต.ค. (คอลัมน์ 6-11)
+DRY_COLS = [1, 2, 3, 4, 11, 12]      # ม.ค. - เม.ย. และ พ.ย. - ธ.ค. (คอลัมน์ 2-5, 12-13)
 
 results = []
 
@@ -99,12 +76,6 @@ for file_path in file_paths:
         print(f"Skipping {filename}: {error}")
         continue
 
-    # พยายามดึงเลขปี ค.ศ. หรือ พ.ศ. จากชื่อไฟล์/ชีต เพื่อเช็กปีอธิกสุรทิน (ก.พ. 29 วัน)
-    year_match = re.search(r"(20\d{2}|25\d{2})", filename)
-    year_val = int(year_match.group(1)) if year_match else 2023
-    if year_val > 2500:
-        year_val -= 543
-
     for sheet_name in workbook.sheet_names:
         df = pd.read_excel(
             file_path,
@@ -113,26 +84,28 @@ for file_path in file_paths:
             header=None,
         )
 
-        # ตรวจสอบว่าชีตมีขนาดแถวและคอลัมน์เพียงพอหรือไม่
-        if df.shape[0] < 36 or df.shape[1] < 12:
+        # ค้นหาแถวที่มีคำว่า DAYS เพื่อหาจุดเริ่มต้นของวันที่ 1 อัตโนมัติ
+        days_rows = df.index[df[0].astype(str).str.strip().str.upper() == "DAYS"].tolist()
+        if not days_rows:
+            print(f"ไม่พบหัวตาราง DAYS ใน {filename} ({sheet_name})")
             continue
+        start_row = days_rows[0] + 1
 
-        # ดึงฝนรายวันต่อเนื่องและคำนวณ Max CDD แยกตามฤดู
-        wet_rain = extract_season_daily_rain(df, WET_COLS, year_val)
-        dry_rain = extract_season_daily_rain(df, DRY_COLS, year_val)
+        # ดึงปีจากชื่อชีต (เช่น "2550" -> ค.ศ. 2007)
+        year_match = re.search(r"(20\d{2}|25\d{2})", str(sheet_name))
+        year_val = int(year_match.group(1)) if year_match else 2007
+        if year_val > 2500:
+            year_val -= 543
 
-        max_cdd_wet = calculate_max_cdd(wet_rain, WET_SEASON_THRESHOLD)
-        max_cdd_dry = calculate_max_cdd(dry_rain, DRY_SEASON_THRESHOLD)
+        wet_rain = extract_season_daily_rain(df, start_row, WET_COLS, year_val)
+        dry_rain = extract_season_daily_rain(df, start_row, DRY_COLS, year_val)
 
         results.append({
-            "filename": filename,
+            "filename": os.path.splitext(filename)[0],  # ตัดนามสกุลไฟล์ออก เหลือแค่ stn0030
             "sheet_name": sheet_name,
-            "max_cdd_wet_season": max_cdd_wet,
-            "max_cdd_dry_season": max_cdd_dry,
+            "max_cdd_wet_season": calculate_max_cdd(wet_rain, WET_SEASON_THRESHOLD),
+            "max_cdd_dry_season": calculate_max_cdd(dry_rain, DRY_SEASON_THRESHOLD),
         })
 
 summary_df = pd.DataFrame(results)
 print(summary_df.to_string(index=False))
-
-# บันทึกผลลัพธ์เป็นไฟล์ Excel/CSV
-summary_df.to_csv("summary_max_cdd.csv", index=False, encoding="utf-8-sig")
