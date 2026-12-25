@@ -107,5 +107,23 @@ for file_path in file_paths:
             "max_cdd_dry_season": calculate_max_cdd(dry_rain, DRY_SEASON_THRESHOLD),
         })
 
+def summary_each_station(df):
+    station_summary = (
+        df.groupby("filename", sort=False, as_index=False)
+        .agg(
+            year_count=("sheet_name", "count"),                      # จำนวนปีที่นำมาเฉลี่ย
+            avg_cdd_wet_season=("max_cdd_wet_season", "mean"),       # ค่าเฉลี่ย Max CDD ฤดูฝน
+            avg_cdd_dry_season=("max_cdd_dry_season", "mean"),       # ค่าเฉลี่ย Max CDD ฤดูแล้ง
+        )
+        .round(2)  # ปัดเศษทศนิยม 2 ตำแหน่ง
+    )
+    return station_summary
+
 summary_df = pd.DataFrame(results)
 print(summary_df.to_string(index=False))
+
+station_summary_df = summary_each_station(summary_df)
+print("\nสรุปแต่ละสถานี:")
+print(station_summary_df.to_string(index=False))
+
+station_summary_df.to_csv(os.path.join(data_folder, "station_summary.csv"), index=False)
